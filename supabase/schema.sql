@@ -247,6 +247,90 @@ create trigger trg_invoices_before_write
   before insert or update on public.invoices
   for each row execute function public.invoices_before_write();
 
+-- ---------- invoice payments ----------
+create table if not exists public.invoice_payments (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  invoice_id   uuid not null references public.invoices(id) on delete cascade,
+  payment_date date not null default current_date,
+  amount_inr   numeric(14,2) not null check (amount_inr > 0),
+  payment_ref  text,
+  is_legacy    boolean not null default false,
+  created_at   timestamptz not null default now()
+);
+create index if not exists invoice_payments_invoice_date_idx
+  on public.invoice_payments (invoice_id, payment_date desc);
+create unique index if not exists invoice_payments_legacy_idx
+  on public.invoice_payments (invoice_id) where is_legacy;
+
+-- Preserve existing paid amounts as payment history. Earlier versions stored
+-- amounts in INR and treated an invoice as paid even when the amount was short.
+insert into public.invoice_payments (user_id, invoice_id, payment_date, amount_inr, payment_ref, is_legacy)
+select i.user_id, i.id, coalesce(i.paid_date, i.invoice_date),
+       greatest(coalesce(i.amount_received, i.net_inr), 0), i.payment_ref, true
+  from public.invoices i
+ where i.status = 'paid'
+   and greatest(coalesce(i.amount_received, i.net_inr), 0) > 0
+   and not exists (select 1 from public.invoice_payments p where p.invoice_id = i.id)
+on conflict (invoice_id) where is_legacy do nothing;
+
+update public.invoices i
+   set status = 'issued', paid_date = null, payment_ref = null
+ where i.status = 'paid'
+   and i.amount_received is not null
+   and i.amount_received < i.net_inr;
+
+create or replace function public.record_invoice_payment(
+  p_invoice_id uuid,
+  p_payment_date date,
+  p_amount_inr numeric,
+  p_payment_ref text default null
+) returns uuid
+language plpgsql
+as $$
+declare
+  inv public.invoices%rowtype;
+  received numeric(14,2);
+  payment_amount numeric(14,2);
+  payment_id uuid;
+begin
+  select * into inv
+    from public.invoices
+   where id = p_invoice_id
+   for update;
+  if not found then raise exception 'Invoice not found'; end if;
+  if inv.status in ('draft', 'cancelled') then
+    raise exception 'Payments can only be recorded against issued invoices';
+  end if;
+  payment_amount := round(p_amount_inr, 2);
+  if payment_amount is null or payment_amount <= 0 then
+    raise exception 'Payment amount must be greater than zero';
+  end if;
+
+  select coalesce(sum(amount_inr), 0) into received
+    from public.invoice_payments
+   where invoice_id = inv.id;
+  if payment_amount > inv.net_inr - received then
+    raise exception 'Payment exceeds the outstanding balance of INR %', greatest(inv.net_inr - received, 0);
+  end if;
+
+  insert into public.invoice_payments (invoice_id, payment_date, amount_inr, payment_ref)
+  values (inv.id, coalesce(p_payment_date, current_date), payment_amount, nullif(trim(p_payment_ref), ''))
+  returning id into payment_id;
+
+  received := received + payment_amount;
+  update public.invoices
+     set status = case when received >= inv.net_inr then 'paid' else 'issued' end,
+         paid_date = case when received >= inv.net_inr then coalesce(p_payment_date, current_date) else null end,
+         payment_ref = case when received >= inv.net_inr then nullif(trim(p_payment_ref), '') else null end,
+         amount_received = received
+   where id = inv.id;
+
+  return payment_id;
+end $$;
+revoke all on function public.record_invoice_payment(uuid, date, numeric, text) from public;
+grant execute on function public.record_invoice_payment(uuid, date, numeric, text) to authenticated;
+
 -- ---------- expenses ----------
 create table if not exists public.expenses (
   id            uuid primary key default gen_random_uuid(),
@@ -318,13 +402,14 @@ alter table public.invoices       enable row level security;
 alter table public.expenses       enable row level security;
 alter table public.number_series  enable row level security;
 alter table public.exchange_rates enable row level security;
+alter table public.invoice_payments enable row level security;
 alter table public.invoice_emails enable row level security;
 alter table public.email_requests enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profile','clients','invoices','expenses','number_series','exchange_rates','invoice_emails','email_requests'] loop
+  foreach t in array array['profile','clients','invoices','invoice_payments','expenses','number_series','exchange_rates','invoice_emails','email_requests'] loop
     execute format('drop policy if exists own_rows on public.%I', t);
     execute format('create policy own_rows on public.%I for all to authenticated
                     using (user_id = auth.uid()) with check (user_id = auth.uid())', t);

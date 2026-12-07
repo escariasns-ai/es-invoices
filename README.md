@@ -30,7 +30,7 @@ The database assigns the number when you save. Changing a series only affects ne
 - Each document keeps the rate it was saved with, so later rate changes never alter past figures.
 - Invoice PDFs show amounts in the invoice currency, with an INR equivalent line and the amount in words in that currency (US Dollars, UAE Dirhams and so on).
 - Clients have a billing currency, so their invoices start in it.
-- The dashboard and CSV exports convert everything to INR. The "amount received" on a paid invoice is entered in INR, which is what reached your bank.
+- The dashboard and CSV exports convert everything to INR. Payments against invoices are recorded in INR, which is what reached your bank.
 
 **Regular invoices**
 
@@ -39,11 +39,11 @@ The database assigns the number when you save. Changing a series only affects ne
 
 **PDFs**
 
-PDFs are drawn in the green consultancy template: letterhead, Bill To, PAN, line items, fee/GST/total, TDS and net, amount in words, bank details, notes and the footer. When an invoice is marked paid, the PDF adds a "Paid on …, ref …" note.
+PDFs are drawn in the green consultancy template: letterhead, Bill To, PAN, line items, fee/GST/total, TDS and net, amount in words, bank details, notes and the footer. When an invoice is fully settled, the PDF adds a "Paid on …, ref …" note.
 
 **Payments**
 
-You can mark an invoice paid with the paid date, the client's payment reference and the amount received.
+Use **Payments** on an issued invoice to record each payment in INR with its date and reference. The invoice list and dashboard show total received and the remaining balance; an invoice becomes paid when its balance reaches zero. Existing payment details are retained when the schema is upgraded.
 
 **Expenses**
 
@@ -119,7 +119,7 @@ supabase/schema.sql   tables, numbering trigger, row-level security, receipts bu
 
 ### Upgrading from the first version
 
-Run the new `supabase/schema.sql` again. It adds the number series, the exchange rates, and the currency columns in place. Existing invoices keep their numbers, and every existing amount is treated as INR.
+Run the new `supabase/schema.sql` again. It adds the number series, exchange rates, payment history and currency columns in place. Existing invoices keep their numbers; existing paid-invoice amounts are migrated as INR payments, and short amounts are reopened as outstanding balances.
 
 ### 2. Load your existing data (optional)
 

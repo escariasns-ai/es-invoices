@@ -12,7 +12,7 @@
   const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   const SM = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const DEFAULT_CATS = ["Software & subscriptions","Internet & phone","Hardware","Travel","Bank charges","Professional fees","Office & supplies","Training & certification","Other"];
-  const S = { user: null, profile: null, clients: [], invoices: [], expenses: [], series: [], rates: [], mailReqs: [], mailInv: null, fy: null, editInv: null, editExp: null, editCli: null, fxAuto: true, eFxAuto: true, expSel: new Set() };
+  const S = { user: null, profile: null, clients: [], invoices: [], payments: [], expenses: [], series: [], rates: [], mailReqs: [], mailInv: null, paymentInv: null, fy: null, editInv: null, editExp: null, editCli: null, fxAuto: true, eFxAuto: true, expSel: new Set() };
   const BASE_CURRENCIES = ["INR", "AED", "USD", "EUR", "GBP", "SAR", "QAR", "OMR", "KWD", "BHD", "SGD", "AUD", "CAD"];
   const SERIES_DEFAULTS = {
     regular: { kind: "regular", name: "Regular invoices", prefix: "ESR-", pattern: "{PREFIX}{DD}{MM}{YY}", next_seq: 1, reset_every: "never", last_reset_key: null },
@@ -64,6 +64,18 @@
   }
   const invINR = (i, f) => +(i[f + "_inr"] ?? (+i[f === "subtotal" ? "subtotal" : f === "net" ? "net_amount" : "tds_amount"] * (+i.fx_rate || 1)));
   const expINR = x => +(x.amount_inr ?? (+x.amount * (+x.fx_rate || 1)));
+  const invoicePayments = i => S.payments.filter(p => p.invoice_id === i.id);
+  function receivedINR(i) {
+    const ps = invoicePayments(i);
+    if (ps.length) return ps.reduce((sum, p) => sum + Number(p.amount_inr), 0);
+    return i.status === "paid" ? Number(i.amount_received ?? invINR(i, "net")) : 0;
+  }
+  const balanceINR = i => Math.max(0, invINR(i, "net") - receivedINR(i));
+  function invoiceState(i) {
+    if (i.status === "draft" || i.status === "cancelled") return i.status;
+    if (balanceINR(i) <= 0.005) return "paid";
+    return receivedINR(i) > 0 ? "partial" : "issued";
+  }
   const curOptions = sel => currencyList().map(c => `<option ${c === sel ? "selected" : ""}>${c}</option>`).join("");
   const clientName = id => (S.clients.find(c => c.id === id) || {}).name || "—";
   function toast(msg, err) {
@@ -97,18 +109,19 @@
   }
   async function loadAll() {
     try {
-      const [p, c, i, x, ns, fx, mr] = await Promise.all([
+      const [p, c, i, pay, x, ns, fx, mr] = await Promise.all([
         sb.from("profile").select("*").maybeSingle(),
         sb.from("clients").select("*").order("name"),
         sb.from("invoices").select("*").order("invoice_date", { ascending: false }).order("invoice_no", { ascending: false }),
+        sb.from("invoice_payments").select("*").order("payment_date", { ascending: false }).order("created_at", { ascending: false }),
         sb.from("expenses").select("*").order("expense_date", { ascending: false }),
         sb.from("number_series").select("*"),
         sb.from("exchange_rates").select("*").order("currency").order("rate_date", { ascending: false }),
         sb.from("email_requests").select("id,invoice_id,status,error,requested_at,claimed_at,processed_at,send_to").order("requested_at", { ascending: false }).limit(300)
       ]);
-      for (const r of [p, c, i, x, ns, fx, mr]) if (r.error) throw r.error;
+      for (const r of [p, c, i, pay, x, ns, fx, mr]) if (r.error) throw r.error;
       S.mailReqs = mr.data;
-      S.profile = p.data; S.clients = c.data; S.invoices = i.data; S.expenses = x.data; S.series = ns.data; S.rates = fx.data;
+      S.profile = p.data; S.clients = c.data; S.invoices = i.data; S.payments = pay.data; S.expenses = x.data; S.series = ns.data; S.rates = fx.data;
       const missing = ["regular", "special"].filter(k => !S.series.some(r => r.kind === k));
       if (missing.length) {
         const ins = await sb.from("number_series").upsert(missing.map(k => ({ ...SERIES_DEFAULTS[k], last_reset_key: null })), { onConflict: "user_id,kind", ignoreDuplicates: true }).select();
@@ -162,8 +175,8 @@
     const inv = S.invoices.filter(i => inFY(i.invoice_date, y) && i.status !== "cancelled" && i.status !== "draft");
     const gross = inv.reduce((s, i) => s + invINR(i, "subtotal"), 0);
     const tds = inv.reduce((s, i) => s + invINR(i, "tds"), 0);
-    const recv = inv.filter(i => i.status === "paid").reduce((s, i) => s + +(i.amount_received ?? invINR(i, "net")), 0);
-    const outstanding = inv.filter(i => i.status === "issued").reduce((s, i) => s + invINR(i, "net"), 0);
+    const recv = inv.reduce((s, i) => s + receivedINR(i), 0);
+    const outstanding = inv.reduce((s, i) => s + balanceINR(i), 0);
     const ex = S.expenses.filter(x => inFY(x.expense_date, y));
     const exINR = ex.reduce((s, x) => s + expINR(x), 0);
     const foreign = ex.filter(x => x.currency !== "INR").length;
@@ -172,7 +185,7 @@
       ["Invoiced (gross)", money0(gross), `${inv.length} invoices`],
       ["TDS deducted", money0(tds), "claim in your return"],
       ["Received", money0(recv), ""],
-      ["Outstanding", money0(outstanding), `${inv.filter(i => i.status === "issued").length} unpaid`],
+      ["Outstanding", money0(outstanding), `${inv.filter(i => ["issued", "partial"].includes(invoiceState(i))).length} unpaid or part-paid`],
       ["Expenses", money0(exINR), otherEx || `${ex.length} entries`],
       ["Received − expenses", money0(recv - exINR), "all in INR"]
     ].map(([k, v, s]) => `<div class="card kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="small muted">${esc(s)}</div></div>`).join("");
@@ -198,36 +211,75 @@
   $("invStatus").addEventListener("change", renderInvoices);
   function filteredInvoices() {
     const k = $("invKind").value, st = $("invStatus").value;
-    return S.invoices.filter(i => inFY(i.invoice_date, S.fy) && (!k || i.kind === k) && (!st || i.status === st));
+    return S.invoices.filter(i => inFY(i.invoice_date, S.fy) && (!k || i.kind === k) && (!st || invoiceState(i) === st));
   }
   function renderInvoices() {
     const rows = filteredInvoices();
     $("invBody").innerHTML = rows.length ? rows.map(i => `<tr>
       <td class="mono">#${esc(i.invoice_no)}</td><td>${fmtDate(i.invoice_date)}</td><td>${esc(clientName(i.client_id))}</td>
       <td><span class="pill ${i.kind}">${i.kind}</span></td>
-      <td class="num">${money(i.subtotal, i.currency || "INR")}</td><td class="num">${money(i.net_amount, i.currency || "INR")}${(i.currency || "INR") !== "INR" ? `<div class="small muted">${money(invINR(i, "net"))}</div>` : ""}</td>
-      <td><span class="pill ${i.status}">${i.status}${i.status === "paid" && i.paid_date ? " " + fmtDate(i.paid_date) : ""}</span>${mailPill(i)}${i.created_by === "auto" ? ' <span class="small muted">auto</span>' : ""}</td>
-      <td class="acts"><button class="ghost small" data-pdf="${i.id}">PDF</button> <button class="ghost small" data-mail="${i.id}">Email</button>${i.status === "issued" ? ` <button class="ghost small" data-pay="${i.id}">Mark paid</button>` : ""} <button class="ghost small" data-edit="${i.id}">Edit</button></td>
+      <td class="num">${money(i.subtotal, i.currency || "INR")}</td><td class="num">${money(i.net_amount, i.currency || "INR")}${(i.currency || "INR") !== "INR" ? `<div class="small muted">${money(invINR(i, "net"))}</div>` : ""}${receivedINR(i) > 0 ? `<div class="small muted">Received ${money(receivedINR(i))} · Due ${money(balanceINR(i))}</div>` : ""}</td>
+      <td><span class="pill ${invoiceState(i)}">${invoiceState(i) === "partial" ? "partially paid" : invoiceState(i)}${invoiceState(i) === "paid" && i.paid_date ? " " + fmtDate(i.paid_date) : ""}</span>${mailPill(i)}${i.created_by === "auto" ? ' <span class="small muted">auto</span>' : ""}</td>
+      <td class="acts"><button class="ghost small" data-pdf="${i.id}">PDF</button> <button class="ghost small" data-mail="${i.id}">Email</button>${(!["draft", "cancelled"].includes(invoiceState(i)) || invoicePayments(i).length) ? ` <button class="ghost small" data-payments="${i.id}">Payments</button>` : ""} <button class="ghost small" data-edit="${i.id}">Edit</button></td>
     </tr>`).join("") : `<tr><td colspan="8" class="empty">No invoices in ${fyLabel(S.fy)} for this filter.</td></tr>`;
     $("invBody").querySelectorAll("[data-pdf]").forEach(b => b.onclick = () => downloadPdf(S.invoices.find(i => i.id === b.dataset.pdf)));
     $("invBody").querySelectorAll("[data-mail]").forEach(b => b.onclick = () => openMail(S.invoices.find(i => i.id === b.dataset.mail)));
     $("invBody").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openInvoice(S.invoices.find(i => i.id === b.dataset.edit)));
-    $("invBody").querySelectorAll("[data-pay]").forEach(b => b.onclick = () => {
-      const i = S.invoices.find(x => x.id === b.dataset.pay); openInvoice(i);
-      $("fStatus").value = "paid"; $("fPaidDate").value = todayISO(); $("fRecv").value = invINR(i, "net").toFixed(2); syncPaid(); $("fPayRef").focus();
-    });
+    $("invBody").querySelectorAll("[data-payments]").forEach(b => b.onclick = () => openPayments(S.invoices.find(i => i.id === b.dataset.payments)));
   }
   $("newRegular").addEventListener("click", () => openInvoice(null, "regular"));
   $("newSpecial").addEventListener("click", () => openInvoice(null, "special"));
   $("invCsv").addEventListener("click", () => {
     const rows = filteredInvoices();
-    csvDownload(`invoices_${fyLabel(S.fy).replace(" ", "_")}.csv`, [["Invoice No", "Date", "Client", "Type", "Service month", "Currency", "Rate to INR", "Gross", "TDS", "Net", "Gross INR", "Net INR", "Status", "Paid on", "Payment ref", "Received INR"],
-      ...rows.map(i => [i.invoice_no, i.invoice_date, clientName(i.client_id), i.kind, i.service_month ? monthLabel(i.service_month) : "", i.currency || "INR", i.fx_rate || 1, i.subtotal, i.tds_amount, i.net_amount, invINR(i, "subtotal"), invINR(i, "net"), i.status, i.paid_date || "", i.payment_ref || "", i.amount_received ?? ""])]);
+    csvDownload(`invoices_${fyLabel(S.fy).replace(" ", "_")}.csv`, [["Invoice No", "Date", "Client", "Type", "Service month", "Currency", "Rate to INR", "Gross", "TDS", "Net", "Gross INR", "Net INR", "Status", "Paid on", "Payment ref", "Received INR", "Balance INR", "Payment count", "Payment details"],
+      ...rows.map(i => [i.invoice_no, i.invoice_date, clientName(i.client_id), i.kind, i.service_month ? monthLabel(i.service_month) : "", i.currency || "INR", i.fx_rate || 1, i.subtotal, i.tds_amount, i.net_amount, invINR(i, "subtotal"), invINR(i, "net"), invoiceState(i) === "partial" ? "partially paid" : invoiceState(i), i.paid_date || "", i.payment_ref || "", receivedINR(i), balanceINR(i), invoicePayments(i).length, invoicePayments(i).map(p => `${p.payment_date}: ${money(p.amount_inr)}${p.payment_ref ? ` (${p.payment_ref})` : ""}`).join("; ")])]);
+  });
+
+  function openPayments(inv) {
+    if (!inv) return;
+    S.paymentInv = inv;
+    const received = receivedINR(inv), balance = balanceINR(inv);
+    $("paymentTitle").textContent = `Payments for #${inv.invoice_no}`;
+    $("paymentSummary").innerHTML = `Invoice net: <b>${money(invINR(inv, "net"))}</b> · Received: <b>${money(received)}</b> · Balance: <b>${money(balance)}</b>`;
+    const rows = invoicePayments(inv);
+    $("paymentRows").innerHTML = rows.length ? rows.map(p => `<tr>
+      <td>${fmtDate(p.payment_date)}</td><td class="num">${money(p.amount_inr)}</td><td>${esc(p.payment_ref || "—")}</td>
+    </tr>`).join("") : `<tr><td colspan="3" class="empty">No payments recorded yet.</td></tr>`;
+    const canRecord = !["draft", "cancelled"].includes(invoiceState(inv)) && balance > 0.005;
+    $("paymentEntry").hidden = !canRecord;
+    $("paymentSave").hidden = !canRecord;
+    $("paymentDate").value = todayISO();
+    $("paymentAmount").value = balance > 0 ? balance.toFixed(2) : "";
+    $("paymentAmount").max = balance.toFixed(2);
+    $("paymentRef").value = "";
+    $("paymentDlg").showModal();
+  }
+  $("paymentForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const inv = S.paymentInv;
+    if (!inv) return;
+    const amount = Number($("paymentAmount").value);
+    if (!(amount > 0)) return toast("Enter a payment amount greater than zero.", true);
+    if (amount > balanceINR(inv)) return toast("Payment cannot exceed the outstanding balance.", true);
+    $("paymentSave").disabled = true;
+    try {
+      const { error } = await sb.rpc("record_invoice_payment", {
+        p_invoice_id: inv.id,
+        p_payment_date: $("paymentDate").value,
+        p_amount_inr: amount,
+        p_payment_ref: $("paymentRef").value.trim() || null
+      });
+      if (error) throw error;
+      $("paymentDlg").close();
+      toast(`Payment of ${money(amount)} recorded for #${inv.invoice_no}`);
+      await loadAll();
+    } catch (err) { fail(err, "Couldn't record payment"); }
+    finally { $("paymentSave").disabled = false; }
   });
 
   function pdfData(inv) {
     const notes = [...(inv.notes || [])];
-    if (inv.status === "paid" && inv.paid_date) notes.push(`Paid on ${fmtDate(inv.paid_date)}${inv.payment_ref ? ", ref. " + inv.payment_ref : ""}.`);
+    if (invoiceState(inv) === "paid" && inv.paid_date) notes.push(`Paid on ${fmtDate(inv.paid_date)}${inv.payment_ref ? ", ref. " + inv.payment_ref : ""}.`);
     return { profile: S.profile || {}, client: S.clients.find(c => c.id === inv.client_id) || {}, invoice: { ...inv, notes } };
   }
   function downloadPdf(inv) {
@@ -414,7 +466,6 @@
     $("svcWrap").style.visibility = reg ? "visible" : "hidden";
     updateNumBox();
   }
-  function syncPaid() { $("paidWrap").hidden = $("fStatus").value !== "paid"; }
   function regularDefaults(client, ym) {
     const mL = monthLabel(ym);
     const tds = Number(client.tds_pct) || 0;
@@ -437,8 +488,8 @@
       $("invDlgTitle").textContent = "Edit invoice";
       $("fClient").value = inv.client_id; $("fDate").value = inv.invoice_date; $("fSvc").value = inv.service_month ? inv.service_month.slice(0, 7) : "";
       (inv.items || []).forEach(it => $("items").appendChild(itemRow(it)));
-      $("fTds").value = inv.tds_pct; $("fTax").value = inv.tax_note || "As applicable"; $("fStatus").value = inv.status;
-      $("fPaidDate").value = inv.paid_date || ""; $("fPayRef").value = inv.payment_ref || ""; $("fRecv").value = inv.amount_received ?? "";
+      $("fTds").value = inv.tds_pct; $("fTax").value = inv.tax_note || "As applicable";
+      $("fStatus").querySelector('option[value="paid"]').disabled = inv.status !== "paid"; $("fStatus").value = inv.status;
       $("fNotes").value = (inv.notes || []).join("\n");
       $("fCur").value = inv.currency || "INR"; $("fFx").value = inv.fx_rate || 1; S.fxAuto = false; fillFx(false);
     } else {
@@ -446,7 +497,7 @@
       const client = S.clients.find(c => c.id === clientId) || S.clients.find(c => c.active && Number(c.monthly_rate) > 0) || S.clients[0];
       $("fClient").value = client.id;
       $("fTax").value = "As applicable"; $("fStatus").value = "issued";
-      $("fPaidDate").value = ""; $("fPayRef").value = ""; $("fRecv").value = "";
+      $("fStatus").querySelector('option[value="paid"]').disabled = true;
       if (k === "regular") applyRegular(client, nextRegularFor(client));
       else {
         $("fSvc").value = ""; $("fDate").value = todayISO(); $("fTds").value = client.tds_pct || 0;
@@ -456,7 +507,7 @@
     }
     if (!$("items").children.length) $("items").appendChild(itemRow({ qty: 1 }));
     $("invDelete").hidden = !inv; $("invMail").hidden = !inv;
-    syncKind(); syncPaid(); calcSums();
+    syncKind(); calcSums();
     $("invDlg").showModal();
   }
   function applyRegular(client, ym) {
@@ -483,14 +534,6 @@
   });
   $("fDate").addEventListener("input", () => { fillFx(false); calcSums(); });
   $("fTds").addEventListener("input", calcSums);
-  $("fStatus").addEventListener("change", () => {
-    syncPaid();
-    if ($("fStatus").value === "paid" && !$("fPaidDate").value) {
-      $("fPaidDate").value = todayISO();
-      const fx = $("fCur").value === "INR" ? 1 : (+$("fFx").value || 1);
-      $("fRecv").value = (window.InvoicePDF.totals({ items: readItems(), tds_pct: $("fTds").value }).net * fx).toFixed(2);
-    }
-  });
   $("addItem").addEventListener("click", () => { $("items").appendChild(itemRow({ qty: 1 })); });
 
   function formInvoice() {
@@ -502,10 +545,7 @@
       tds_pct: Number($("fTds").value) || 0, tax_note: $("fTax").value.trim() || "As applicable",
       currency: $("fCur").value || "INR", fx_rate: $("fCur").value === "INR" ? 1 : Number($("fFx").value) || 0,
       notes: $("fNotes").value.split("\n").map(s => s.trim()).filter(Boolean),
-      status: $("fStatus").value,
-      paid_date: $("fStatus").value === "paid" ? ($("fPaidDate").value || null) : null,
-      payment_ref: $("fStatus").value === "paid" ? ($("fPayRef").value.trim() || null) : null,
-      amount_received: $("fStatus").value === "paid" && $("fRecv").value !== "" ? Number($("fRecv").value) : null
+      status: $("fStatus").value
     };
   }
   $("invMail").addEventListener("click", () => {
@@ -523,6 +563,9 @@
     const f = formInvoice();
     if (!f.items.length) return toast("Add at least one line.", true);
     if (f.currency !== "INR" && !(f.fx_rate > 0)) return toast(`Enter the ${f.currency} → INR exchange rate.`, true);
+    if (S.editInv && receivedINR(S.editInv) > Math.round(window.InvoicePDF.totals(f).net * f.fx_rate * 100) / 100) {
+      return toast("The invoice total cannot be reduced below the amount already received.", true);
+    }
     if (f.kind === "regular" && !f.service_month) return toast("Pick the service month for a regular invoice.", true);
     if (f.kind === "regular") {
       const dup = S.invoices.find(i => i.kind === "regular" && i.client_id === f.client_id && i.status !== "cancelled" && i.service_month === f.service_month && (!S.editInv || i.id !== S.editInv.id));

@@ -62,7 +62,7 @@ table.list tr:last-child td{border-bottom:0}
 .mono{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
 .pill{display:inline-block;font-size:12px;font-weight:600;padding:1px 9px;border-radius:20px;white-space:nowrap}
 .pill.regular{background:var(--tint);color:var(--green-ink)} .pill.special{background:var(--special-bg);color:var(--special)}
-.pill.paid{background:var(--tint);color:var(--green-ink)} .pill.issued{background:var(--warn-bg);color:var(--warn)}
+.pill.paid{background:var(--tint);color:var(--green-ink)} .pill.partial,.pill.issued{background:var(--warn-bg);color:var(--warn)}
 .pill.draft{background:var(--field);color:var(--muted)} .pill.cancelled,.pill.failed{background:var(--bad-bg);color:var(--bad)} .pill.queued{background:var(--warn-bg);color:var(--warn)}
 .acts{white-space:nowrap;text-align:right}
 .acts button{margin-left:4px}
@@ -165,7 +165,7 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
       <div class="bar">
         <div class="grow"><h1>Invoices</h1></div>
         <select id="invKind" aria-label="Type"><option value="">All types</option><option value="regular">Regular (ESR)</option><option value="special">Special (ESS)</option></select>
-        <select id="invStatus" aria-label="Status"><option value="">All statuses</option><option>draft</option><option>issued</option><option>paid</option><option>cancelled</option></select>
+        <select id="invStatus" aria-label="Status"><option value="">All statuses</option><option>draft</option><option>issued</option><option value="partial">partially paid</option><option>paid</option><option>cancelled</option></select>
         <button class="ghost" id="invCsv" type="button">CSV</button>
         <button class="ghost" id="newSpecial" type="button">New special</button>
         <button id="newRegular" type="button">New regular</button>
@@ -279,15 +279,10 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     <div class="grid3">
       <div><label for="fTds">TDS %</label><input type="number" id="fTds" min="0" max="100" step="0.01"></div>
       <div><label for="fTax">GST / Taxes</label><input id="fTax" placeholder="As applicable"></div>
-      <div><label for="fStatus">Status</label><select id="fStatus"><option>draft</option><option>issued</option><option>paid</option><option>cancelled</option></select></div>
-    </div>
-    <div class="grid3" id="paidWrap">
-      <div><label for="fPaidDate">Paid on</label><input type="date" id="fPaidDate"></div>
-      <div><label for="fPayRef">Payment ref.</label><input id="fPayRef" placeholder="BP26-27/BIO/…"></div>
-      <div><label for="fRecv">Amount received (INR)</label><input type="number" id="fRecv" step="0.01"></div>
+      <div><label for="fStatus">Status</label><select id="fStatus"><option>draft</option><option>issued</option><option value="paid" disabled>paid · settled</option><option>cancelled</option></select></div>
     </div>
     <label for="fNotes">Notes (one per line)</label><textarea id="fNotes" rows="3"></textarea>
-    <div class="hint">When marked paid, a "Paid on … ref …" note is added to the PDF automatically.</div>
+    <div class="hint">Record payments separately from this form. The invoice is marked paid when the recorded payments cover its net amount.</div>
     <div class="sums" id="sums"></div>
   </div>
   <div class="dfoot">
@@ -297,6 +292,25 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     <button type="button" class="ghost" id="invPreview">Preview PDF</button>
     <button type="submit" id="invSave">Save</button>
   </div>
+</form></dialog>
+
+<!-- ============ PAYMENTS DIALOG ============ -->
+<dialog id="paymentDlg"><form id="paymentForm" method="dialog">
+  <div class="dhead"><h2 id="paymentTitle" style="margin:0">Invoice payments</h2><button type="button" class="ghost small" data-close>Close</button></div>
+  <div class="dbody">
+    <div class="numbox" id="paymentSummary"></div>
+    <div class="tablewrap"><table class="list"><thead><tr><th>Date</th><th class="num">Amount (INR)</th><th>Payment reference</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
+    <div id="paymentEntry">
+      <h2 style="margin-top:18px">Record a payment</h2>
+      <div class="grid3">
+        <div><label for="paymentDate">Payment date</label><input type="date" id="paymentDate" required></div>
+        <div><label for="paymentAmount">Amount received (INR)</label><input type="number" id="paymentAmount" min="0.01" step="0.01" required></div>
+        <div><label for="paymentRef">Payment reference</label><input id="paymentRef" placeholder="Bank or transaction reference"></div>
+      </div>
+      <div class="hint">Record each transfer separately. The invoice balance is reduced by the INR amount received.</div>
+    </div>
+  </div>
+  <div class="dfoot"><span style="flex:1"></span><button type="submit" id="paymentSave">Record payment</button></div>
 </form></dialog>
 
 <!-- ============ PICK EXPENSES DIALOG ============ -->
