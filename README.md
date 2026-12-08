@@ -140,6 +140,23 @@ Every invoice has an **Email** button, which opens a draft filled from the clien
 - **Receipts.** When the invoice is emailed, the expense receipts go out as attachments alongside the invoice PDF.
 - **TDS.** Each line has a *TDS applies* tick. Expense lines start with it off, so TDS is worked out only on your fee. Tick it for any expense where the client should deduct TDS. When some lines are excluded, the PDF shows the base, for example *Less: TDS @ 10% on 55,000 (reimbursements excluded)*.
 
+**Install on your phone**
+
+The app is an installable web app (PWA), so it can sit on your phone's home screen and open full screen like a normal app, with no app store needed. It uses the same link and login as the desktop version.
+
+- **Android (Chrome):** open the site, then tap **Install app** (or menu ⋮ → **Add to Home screen**).
+- **iPhone (Safari):** open the site, tap **Share**, then **Add to Home Screen**.
+- **Desktop (Chrome / Edge):** click the install icon in the address bar.
+
+On a phone, the app looks a little different:
+- **Navigation:** the tabs move to a bottom bar.
+- **Lists:** tables become one card per invoice, receipt or ledger line.
+- **Forms:** dialogs fill the screen.
+- **PDFs:** **PDF**, **SOA PDF** and **Use my email app** open the phone's share sheet, so you can send an invoice or statement straight to WhatsApp, Gmail or Outlook, or save it to Files.
+- **Shortcuts:** long-press the icon for **Record receipt**, **Add expense** and **Ledger & SOA**.
+
+Each update you push reaches the installed app the next time it opens online. With no signal, the app still opens and shows an offline notice, but loading or saving data needs a connection, because your data stays in Supabase rather than on the phone.
+
 ## Files
 
 ```
@@ -148,6 +165,7 @@ app.js            app logic
 invoice-pdf.js    invoice PDF template (jsPDF)
 ledger.js         client ledger, ageing and settlement maths (shared by the app and the mail job)
 statement-pdf.js  statement of account, payment receipt and credit note PDFs
+manifest.webmanifest, sw.js, icons/   make the app installable on phones and desktops
 config.js         your Supabase URL + anon key
 automation/recurring.js   monthly create-and-email job (run by GitHub Actions)
 .github/workflows/recurring.yml   schedule for that job

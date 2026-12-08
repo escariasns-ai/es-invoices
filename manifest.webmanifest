@@ -1,0 +1,22 @@
+{
+  "name": "ES Invoices & Expenses",
+  "short_name": "ES Invoices",
+  "description": "Invoices, payments, client ledger and expenses",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F4F6F5",
+  "theme_color": "#1F5B4F",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Record receipt", "url": "./#pay", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Add expense", "url": "./#exp", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Ledger & SOA", "url": "./#led", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
