@@ -11,6 +11,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="config.js"></script>
 <script src="invoice-pdf.js"></script>
+<script src="ledger.js"></script>
+<script src="statement-pdf.js"></script>
 <style>
 :root{
   --green:#1F5B4F; --green-ink:#174a40; --tint:#EAF3F0; --panel:#ffffff; --bg:#F4F6F5; --field:#F8FAFB;
@@ -117,6 +119,22 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
 .muted{color:var(--muted)} code{background:var(--field);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:12.5px}
 #seriesBody input,#seriesBody select{padding:5px 7px} .small{font-size:13px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:4px}
+.pill.overdue{background:var(--bad-bg);color:var(--bad)} .pill.void{background:var(--bad-bg);color:var(--bad)} .pill.posted{background:var(--tint);color:var(--green-ink)}
+.tabs{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.tabs button{background:transparent;color:var(--ink);border:0;border-radius:0;font-weight:500;padding:6px 14px}
+.tabs button[aria-pressed="true"]{background:var(--green);color:#fff}
+table.list tr.click{cursor:pointer} table.list tr.click:hover td{background:var(--tint)}
+table.list tfoot td{font-weight:700;border-top:2px solid var(--line)}
+.apply input{width:120px;text-align:right;padding:4px 7px}
+.apply td{padding:6px 8px}
+.applysum{display:flex;gap:18px;flex-wrap:wrap;justify-content:flex-end;margin-top:8px;font-variant-numeric:tabular-nums}
+.applysum b{font-weight:700}
+.neg{color:var(--green-ink)} .bad{color:var(--bad)}
+.ageing{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:6px}
+.ageing > div{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px}
+#invBody td:nth-child(2),#invBody td:nth-child(3),#ledBody td:first-child,#payBody td:nth-child(2){white-space:nowrap}
+.ageing .k{font-size:12px;color:var(--muted)} .ageing .v{font-weight:700;font-variant-numeric:tabular-nums}
+@media (max-width:700px){.ageing{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
@@ -140,6 +158,8 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     <nav id="nav">
       <button data-tab="dash" aria-current="page">Dashboard</button>
       <button data-tab="inv">Invoices</button>
+      <button data-tab="pay">Payments</button>
+      <button data-tab="led">Ledger &amp; SOA</button>
       <button data-tab="exp">Expenses</button>
       <button data-tab="cli">Clients</button>
       <button data-tab="set">Settings</button>
@@ -164,15 +184,75 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     <section id="tab-inv" hidden>
       <div class="bar">
         <div class="grow"><h1>Invoices</h1></div>
+        <input id="invSearch" type="search" placeholder="Search no., client, line…" aria-label="Search invoices" style="min-width:190px">
+        <select id="invClient" aria-label="Client"><option value="">All clients</option></select>
         <select id="invKind" aria-label="Type"><option value="">All types</option><option value="regular">Regular (ESR)</option><option value="special">Special (ESS)</option></select>
-        <select id="invStatus" aria-label="Status"><option value="">All statuses</option><option>draft</option><option>issued</option><option value="partial">partially paid</option><option>paid</option><option>cancelled</option></select>
+        <select id="invStatus" aria-label="Status"><option value="">All statuses</option><option>draft</option><option>issued</option><option value="partial">partially paid</option><option value="overdue">overdue</option><option>paid</option><option>cancelled</option></select>
         <button class="ghost" id="invCsv" type="button">CSV</button>
         <button class="ghost" id="newSpecial" type="button">New special</button>
         <button id="newRegular" type="button">New regular</button>
       </div>
       <div class="tablewrap"><table class="list"><thead><tr>
-        <th>Invoice</th><th>Date</th><th>Client</th><th>Type</th><th class="num">Gross</th><th class="num">Net</th><th>Status</th><th></th>
-      </tr></thead><tbody id="invBody"></tbody></table></div>
+        <th>Invoice</th><th>Date</th><th>Due</th><th>Client</th><th>Type</th><th class="num">Gross</th><th class="num">Net</th><th>Status</th><th></th>
+      </tr></thead><tbody id="invBody"></tbody><tfoot id="invFoot"></tfoot></table></div>
+    </section>
+
+    <!-- Payments: receipts, credit notes, adjustments -->
+    <section id="tab-pay" hidden>
+      <div class="bar">
+        <div class="grow"><h1>Payments &amp; settlement</h1></div>
+        <select id="payClient" aria-label="Client"><option value="">All clients</option></select>
+        <button class="ghost" id="payCsv" type="button">CSV</button>
+        <button class="ghost" id="newAdj" type="button">Adjustment</button>
+        <button class="ghost" id="newCn" type="button">Credit note</button>
+        <button id="newRcpt" type="button">Record receipt</button>
+      </div>
+      <div class="kpis" id="payKpis"></div>
+      <div class="bar">
+        <div class="tabs" id="payTabs" role="group" aria-label="Show">
+          <button type="button" data-pt="rcpt" aria-pressed="true">Receipts</button>
+          <button type="button" data-pt="cn" aria-pressed="false">Credit notes</button>
+          <button type="button" data-pt="adj" aria-pressed="false">Adjustments</button>
+          <button type="button" data-pt="open" aria-pressed="false">To settle</button>
+        </div>
+        <span class="grow"></span><span class="small muted" id="payInfo"></span>
+      </div>
+      <div class="tablewrap"><table class="list"><thead id="payHead"></thead><tbody id="payBody"></tbody></table></div>
+    </section>
+
+    <!-- Client ledger, receivables, statement of account -->
+    <section id="tab-led" hidden>
+      <div class="bar">
+        <div class="grow"><h1 id="ledTitle">Receivables</h1></div>
+        <select id="ledClient" aria-label="Client"><option value="">All clients — summary</option></select>
+        <label class="small muted" for="ledFrom" style="margin:0">From</label><input type="date" id="ledFrom">
+        <label class="small muted" for="ledTo" style="margin:0">To</label><input type="date" id="ledTo">
+        <select id="ledPreset" aria-label="Period"><option value="">Period…</option><option value="fy">This financial year</option><option value="lfy">Last financial year</option><option value="m">This month</option><option value="lm">Last month</option><option value="all">All time</option></select>
+      </div>
+      <div id="ledAll">
+        <p class="lede small">Balance owed by each client as at the <b>To</b> date, with ageing by due date. Click a client to open the ledger.</p>
+        <div class="tablewrap"><table class="list"><thead><tr>
+          <th>Client</th><th class="num">Balance</th><th class="num">Unapplied</th><th class="num">Not due</th><th class="num">1–30</th><th class="num">31–60</th><th class="num">61–90</th><th class="num">90+</th><th>Last receipt</th><th></th>
+        </tr></thead><tbody id="recBody"></tbody><tfoot id="recFoot"></tfoot></table></div>
+      </div>
+      <div id="ledOne" hidden>
+        <div class="bar">
+          <span class="grow small muted" id="ledInfo"></span>
+          <button class="ghost" id="ledCsv" type="button">CSV</button>
+          <button class="ghost" id="ledAdj" type="button">Adjustment</button>
+          <button class="ghost" id="ledSettle" type="button">Settle…</button>
+          <button class="ghost" id="ledPdf" type="button">SOA PDF</button>
+          <button id="ledMail" type="button">Email SOA…</button>
+        </div>
+        <div class="kpis" id="ledKpis"></div>
+        <div class="tablewrap"><table class="list"><thead><tr>
+          <th>Date</th><th>Type</th><th>Document</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th>
+        </tr></thead><tbody id="ledBody"></tbody></table></div>
+        <div class="two" style="margin-top:16px">
+          <div class="card"><h2>Outstanding items</h2><div id="ledOpen"></div></div>
+          <div class="card"><h2>Ageing</h2><div id="ledAge"></div><h2 style="margin-top:16px">Unapplied credits</h2><div id="ledCredits"></div></div>
+        </div>
+      </div>
     </section>
 
     <!-- Expenses -->
@@ -203,7 +283,7 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     <section id="tab-cli" hidden>
       <div class="bar"><div class="grow"><h1>Clients</h1></div><button id="newCli" type="button">Add client</button></div>
       <div class="tablewrap"><table class="list"><thead><tr>
-        <th>Client</th><th>Monthly fee</th><th>TDS</th><th>Status</th><th></th>
+        <th>Client</th><th>Monthly fee</th><th>TDS</th><th>Terms</th><th class="num">Balance</th><th>Status</th><th></th>
       </tr></thead><tbody id="cliBody"></tbody></table></div>
     </section>
 
@@ -233,7 +313,7 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
       </form>
 
       <h2 style="margin-top:28px">Number series</h2>
-      <p class="lede small">Each invoice type has its own series. Tokens: <code>{PREFIX}</code> <code>{DD}</code> <code>{MM}</code> <code>{YY}</code> <code>{YYYY}</code> <code>{FY}</code> (26-27) and <code>{SEQ}</code> or <code>{SEQ:4}</code> for a running number (0001). Changes apply to new invoices only; issued numbers never change.</p>
+      <p class="lede small">Invoices, payment receipts and credit notes each have their own series. Tokens: <code>{PREFIX}</code> <code>{DD}</code> <code>{MM}</code> <code>{YY}</code> <code>{YYYY}</code> <code>{FY}</code> (26-27) and <code>{SEQ}</code> or <code>{SEQ:4}</code> for a running number (0001). Changes apply to new invoices only; issued numbers never change.</p>
       <div class="tablewrap" style="max-width:980px"><table class="list" id="seriesTable"><thead><tr>
         <th>Series</th><th>Prefix</th><th>Pattern</th><th>Next no.</th><th>Restart running no.</th><th>Next invoice will be</th><th></th>
       </tr></thead><tbody id="seriesBody"></tbody></table></div>
@@ -269,6 +349,10 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
       <div><label for="fDate">Invoice date</label><input type="date" id="fDate" required></div>
     </div>
     <div class="grid3">
+      <div><label for="fDue">Due date</label><input type="date" id="fDue"></div>
+      <div class="hint" id="fDueHint" style="align-self:end;padding-bottom:8px;grid-column:span 2"></div>
+    </div>
+    <div class="grid3">
       <div><label for="fCur">Currency</label><select id="fCur"></select></div>
       <div id="fxWrap"><label for="fFx">Exchange rate (1 <span id="fCurLbl">USD</span> = ? INR)</label><input type="number" id="fFx" min="0" step="0.000001"></div>
       <div id="fxInfo" class="hint" style="align-self:end;padding-bottom:8px"></div>
@@ -282,35 +366,123 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
       <div><label for="fStatus">Status</label><select id="fStatus"><option>draft</option><option>issued</option><option value="paid" disabled>paid · settled</option><option>cancelled</option></select></div>
     </div>
     <label for="fNotes">Notes (one per line)</label><textarea id="fNotes" rows="3"></textarea>
-    <div class="hint">Record payments separately from this form. The invoice is marked paid when the recorded payments cover its net amount.</div>
+    <div class="hint">Payments are recorded as receipts (Payments tab) and applied to invoices. The invoice is marked paid when its settlements cover the net amount.</div>
     <div class="sums" id="sums"></div>
   </div>
   <div class="dfoot">
     <button type="button" class="danger" id="invDelete">Delete</button>
     <span style="flex:1"></span>
+    <button type="button" class="ghost" id="invDup">Duplicate</button>
+    <button type="button" class="ghost" id="invCn">Credit note…</button>
     <button type="button" class="ghost" id="invMail">Email…</button>
     <button type="button" class="ghost" id="invPreview">Preview PDF</button>
     <button type="submit" id="invSave">Save</button>
   </div>
 </form></dialog>
 
-<!-- ============ PAYMENTS DIALOG ============ -->
+<!-- ============ INVOICE SETTLEMENT DIALOG ============ -->
 <dialog id="paymentDlg"><form id="paymentForm" method="dialog">
   <div class="dhead"><h2 id="paymentTitle" style="margin:0">Invoice payments</h2><button type="button" class="ghost small" data-close>Close</button></div>
   <div class="dbody">
     <div class="numbox" id="paymentSummary"></div>
-    <div class="tablewrap"><table class="list"><thead><tr><th>Date</th><th class="num">Amount (INR)</th><th>Payment reference</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
-    <div id="paymentEntry">
-      <h2 style="margin-top:18px">Record a payment</h2>
-      <div class="grid3">
-        <div><label for="paymentDate">Payment date</label><input type="date" id="paymentDate" required></div>
-        <div><label for="paymentAmount">Amount received (INR)</label><input type="number" id="paymentAmount" min="0.01" step="0.01" required></div>
-        <div><label for="paymentRef">Payment reference</label><input id="paymentRef" placeholder="Bank or transaction reference"></div>
-      </div>
-      <div class="hint">Record each transfer separately. The invoice balance is reduced by the INR amount received.</div>
-    </div>
+    <div class="tablewrap" style="margin-top:10px"><table class="list"><thead><tr><th>Applied on</th><th>From</th><th>Reference</th><th class="num">Amount (INR)</th><th></th></tr></thead><tbody id="paymentRows"></tbody></table></div>
+    <div class="hint">Removing a line un-applies it: the receipt or credit stays on the client's account and can be applied elsewhere.</div>
   </div>
-  <div class="dfoot"><span style="flex:1"></span><button type="submit" id="paymentSave">Record payment</button></div>
+  <div class="dfoot"><button type="button" class="ghost" id="paymentApply">Apply an existing credit…</button><span style="flex:1"></span><button type="button" id="paymentNew">Record receipt</button></div>
+</form></dialog>
+
+<!-- ============ RECEIPT DIALOG ============ -->
+<dialog id="rcptDlg"><form id="rcptForm" method="dialog">
+  <div class="dhead"><h2 id="rcptTitle" style="margin:0">Record receipt</h2><button type="button" class="ghost small" data-close>Close</button></div>
+  <div class="dbody">
+    <div class="numbox" id="rcptNo"></div>
+    <div class="grid3">
+      <div><label for="rClient">Received from</label><select id="rClient" required></select></div>
+      <div><label for="rcDate">Date received</label><input type="date" id="rcDate" required></div>
+      <div><label for="rcAmt">Amount credited (INR)</label><input type="number" id="rcAmt" min="0.01" step="0.01" required></div>
+    </div>
+    <div class="grid3">
+      <div><label for="rcMode">Mode</label><input id="rcMode" list="modeList" placeholder="Bank transfer, cheque, UPI…"><datalist id="modeList"><option value="Bank transfer"><option value="NEFT"><option value="RTGS"><option value="IMPS"><option value="UPI"><option value="Cheque"><option value="Cash"><option value="SWIFT / wire"></datalist></div>
+      <div><label for="rcRef">Reference (UTR / cheque no.)</label><input id="rcRef"></div>
+      <div><label for="rcFc">Paid in other currency (optional)</label><div style="display:flex;gap:6px"><select id="rcCur" style="width:90px"></select><input type="number" id="rcFcAmt" min="0" step="0.01" placeholder="amount"></div></div>
+    </div>
+    <label for="rcNotes">Notes</label><input id="rcNotes">
+    <h2 style="margin-top:16px">Apply to invoices</h2>
+    <div id="rcApply"></div>
+  </div>
+  <div class="dfoot">
+    <button type="button" class="danger" id="rcVoid">Void</button>
+    <button type="button" class="ghost" id="rcPdf">Receipt PDF</button>
+    <span style="flex:1"></span>
+    <button type="submit" id="rcSave">Save receipt</button>
+  </div>
+</form></dialog>
+
+<!-- ============ CREDIT NOTE DIALOG ============ -->
+<dialog id="cnDlg"><form id="cnForm" method="dialog">
+  <div class="dhead"><h2 id="cnTitle" style="margin:0">Credit note</h2><button type="button" class="ghost small" data-close>Close</button></div>
+  <div class="dbody">
+    <div class="numbox" id="cnNo"></div>
+    <div class="grid3">
+      <div><label for="cnClient">Client</label><select id="cnClient" required></select></div>
+      <div><label for="cnDate">Date</label><input type="date" id="cnDate" required></div>
+      <div><label for="cnInv">Against invoice (optional)</label><select id="cnInv"></select></div>
+    </div>
+    <div class="grid3">
+      <div><label for="cnCur">Currency</label><select id="cnCur"></select></div>
+      <div><label for="cnAmt">Credit amount</label><input type="number" id="cnAmt" min="0.01" step="0.01" required></div>
+      <div id="cnFxWrap"><label for="cnFx">Rate (1 <span id="cnCurLbl">USD</span> = ? INR)</label><input type="number" id="cnFx" min="0" step="0.000001"></div>
+    </div>
+    <label for="cnReason">Reason</label><input id="cnReason" placeholder="Discount, service credit, billing correction…" required>
+    <div class="hint" id="cnInr"></div>
+    <h2 style="margin-top:16px">Apply to invoices</h2>
+    <div id="cnApply"></div>
+  </div>
+  <div class="dfoot">
+    <button type="button" class="danger" id="cnCancel">Cancel note</button>
+    <button type="button" class="ghost" id="cnPdf">Credit note PDF</button>
+    <span style="flex:1"></span>
+    <button type="submit" id="cnSave">Save credit note</button>
+  </div>
+</form></dialog>
+
+<!-- ============ ADJUSTMENT DIALOG ============ -->
+<dialog id="adjDlg"><form id="adjForm" method="dialog">
+  <div class="dhead"><h2 id="adjTitle" style="margin:0">Ledger adjustment</h2><button type="button" class="ghost small" data-close>Close</button></div>
+  <div class="dbody">
+    <div class="grid3">
+      <div><label for="adClient">Client</label><select id="adClient" required></select></div>
+      <div><label for="adDate">Date</label><input type="date" id="adDate" required></div>
+      <div><label for="adKind">Type</label><select id="adKind"></select></div>
+    </div>
+    <div class="grid3">
+      <div><label for="adSide">Effect</label><select id="adSide"><option value="dr">Debit — client owes more</option><option value="cr">Credit — client owes less</option></select></div>
+      <div><label for="adAmt">Amount (INR)</label><input type="number" id="adAmt" min="0.01" step="0.01" required></div>
+      <div><label for="adInv">Related invoice (optional)</label><select id="adInv"></select></div>
+    </div>
+    <label for="adMemo">Memo</label><input id="adMemo" placeholder="e.g. Balance brought forward from Tally, short-paid bank charges">
+    <div class="hint" id="adHint"></div>
+    <div id="adApplyWrap"><h2 style="margin-top:16px">Apply to invoices</h2><div id="adApply"></div></div>
+  </div>
+  <div class="dfoot">
+    <button type="button" class="danger" id="adDelete">Delete</button>
+    <span style="flex:1"></span>
+    <button type="submit" id="adSave">Save adjustment</button>
+  </div>
+</form></dialog>
+
+<!-- ============ SETTLE DIALOG ============ -->
+<dialog id="settleDlg"><form id="settleForm" method="dialog">
+  <div class="dhead"><h2 id="settleTitle" style="margin:0">Settle account</h2><button type="button" class="ghost small" data-close>Close</button></div>
+  <div class="dbody">
+    <p class="small muted" style="margin-top:12px">Unapplied credits on the left are matched to open items on the right. Use <b>Apply…</b> to pick amounts yourself, or <b>Auto-settle</b> to apply every credit to the oldest due items first.</p>
+    <div class="two">
+      <div><h2>Unapplied credits</h2><div class="tablewrap"><table class="list"><thead><tr><th>Credit</th><th>Date</th><th class="num">Unapplied</th><th></th></tr></thead><tbody id="stCredits"></tbody></table></div></div>
+      <div><h2>Open items</h2><div class="tablewrap"><table class="list"><thead><tr><th>Item</th><th>Due</th><th class="num">Balance</th></tr></thead><tbody id="stDebits"></tbody></table></div></div>
+    </div>
+    <div class="numbox" id="stPlan"></div>
+  </div>
+  <div class="dfoot"><span style="flex:1"></span><button type="submit" id="stAuto">Auto-settle oldest first</button></div>
 </form></dialog>
 
 <!-- ============ PICK EXPENSES DIALOG ============ -->
@@ -338,7 +510,7 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
     </div>
     <label for="mSubj">Subject</label><input id="mSubj" required>
     <label for="mBody">Message</label><textarea id="mBody" rows="12" required></textarea>
-    <div class="hint">"Send" queues it: the mail job emails the PDF from your address within about 10–15 minutes, with a copy to you. "Use my email app" downloads the PDF and opens a ready draft so you can attach it and send it yourself.</div>
+    <div class="hint" id="mailHint">"Send" queues it: the mail job emails the PDF from your address within about 10–15 minutes, with a copy to you. "Use my email app" downloads the PDF and opens a ready draft so you can attach it and send it yourself.</div>
   </div>
   <div class="dfoot">
     <button type="button" class="danger" id="mailCancelQ" hidden>Cancel queued email</button>
@@ -389,6 +561,7 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
       <div><label for="cTds">TDS % they deduct</label><input type="number" id="cTds" min="0" step="0.01"></div>
       <div><label for="cCur">Billing currency</label><select id="cCur"></select></div>
       <div><label for="cRate">Monthly fee (regular)</label><input type="number" id="cRate" min="0" step="0.01" placeholder="blank = no monthly"></div>
+      <div><label for="cTerms">Payment terms (days after invoice date)</label><input type="number" id="cTerms" min="0" step="1"></div>
     </div>
     <label for="cTitle">Monthly line title</label><input id="cTitle">
     <label for="cDetail">Monthly line detail</label><input id="cDetail">

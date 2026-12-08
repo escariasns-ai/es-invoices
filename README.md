@@ -41,9 +41,55 @@ The database assigns the number when you save. Changing a series only affects ne
 
 PDFs are drawn in the green consultancy template: letterhead, Bill To, PAN, line items, fee/GST/total, TDS and net, amount in words, bank details, notes and the footer. When an invoice is fully settled, the PDF adds a "Paid on …, ref …" note.
 
-**Payments**
+**Due dates and overdue invoices**
 
-Use **Payments** on an issued invoice to record each payment in INR with its date and reference. The invoice list and dashboard show total received and the remaining balance; an invoice becomes paid when its balance reaches zero. Existing payment details are retained when the schema is upgraded.
+Each client has payment terms (30 days unless you change it). A new invoice's due date is the invoice date plus those terms, and you can override it on the invoice. The invoice list shows the due date, marks overdue invoices with how many days late they are, and can filter to *overdue* only. You can also filter by client and search by number, client or line text.
+
+**Payments: receipts and settlement**
+
+The **Payments** tab is where money in is recorded and matched to invoices.
+
+- **Receipts.** Record each amount that reaches your bank (in INR) with the date, mode (NEFT, UPI, cheque…) and UTR or cheque number. You can also note the amount in the client's currency. Receipts have their own number series (`RCT/26-27/001` by default) and a **Receipt PDF**.
+- **Applying a receipt.** One receipt can pay several invoices. Type an amount against each invoice, or click **Auto: oldest first**. Anything you don't apply stays on the client's account as an advance.
+- **Settlement.** Money on account can be applied later. **To settle** lists clients with both unapplied credits and open invoices, and **Settle…** lets you apply each credit yourself or **Auto-settle oldest first**.
+- **Undoing.** On an invoice, **Payments** shows everything applied to it, with a **Remove** on each line. Removing a line reopens the invoice, and the receipt goes back on account. **Void** cancels a receipt and keeps its number used.
+- **Paid status.** An invoice is marked paid when its receipts, credit notes and adjustments cover its net amount. The database enforces this, so an invoice can't be over-settled, a receipt can't be applied twice over, and one client's money can't be applied to another client's invoice.
+
+**Credit notes**
+
+A credit note reduces what a client owes: a discount, a service credit or a billing correction. It can be in any currency (it is converted to INR at the rate you give) and can refer to an invoice. You can apply it to open invoices the same way as a receipt. Credit notes have their own series (`CN/26-27/001`), a PDF, and **Cancel** in place of delete. You can also start one from an invoice with **Credit note…**.
+
+**Adjustments**
+
+Adjustments are ledger entries that aren't invoices, receipts or credit notes:
+
+| Type | Effect | Typical use |
+|---|---|---|
+| Opening balance | debit or credit | balance brought forward from your earlier books |
+| Write-off | credit | small short-payment you won't chase |
+| TDS difference | credit | client deducted TDS differently from the invoice |
+| Bank charges | credit | wire charges deducted from a payment |
+| Exchange difference | debit or credit | FX gain or loss on a foreign-currency invoice |
+| Refund paid | debit | you returned part of an advance |
+| Debit note | debit | an extra charge outside an invoice |
+
+You apply a credit adjustment to the invoice it closes. A debit adjustment, such as an opening balance, appears as an open item, and receipts can be applied to it.
+
+**Client ledger (GL) and statement of account**
+
+**Ledger & SOA** has two views:
+- **All clients:** a receivables summary as at any date. It shows each client's balance, unapplied credits and ageing (not due, 1–30, 31–60, 61–90, over 90 days past due), with totals.
+- **One client:** the ledger for a period. It shows the opening balance, then every entry with a running balance, then the closing balance. Debits are invoices (gross) and debit adjustments. Credits are the TDS on each invoice, receipts, credit notes and credit adjustments. Alongside it are the outstanding items, ageing and unapplied credits. Click any line to open that document.
+
+Every amount in the ledger is in INR. For foreign-currency invoices, the description shows the original amount and rate.
+
+The **SOA PDF** is the statement of account. It contains the account summary, the amount due, the account activity with running balance, outstanding items with days overdue, unapplied credits, ageing, and your bank details.
+
+**Email SOA…** opens a ready email (balance, overdue amount and open items listed in the message). Like invoice emails, you then pick one of two options:
+- **Send.** The email is queued, and the mail job builds the same statement and emails it within about 10–15 minutes, with a copy to you.
+- **Use my email app.** The PDF downloads and a draft opens.
+
+You can export the ledger and every payments list to CSV.
 
 **Expenses**
 
@@ -100,6 +146,8 @@ Every invoice has an **Email** button, which opens a draft filled from the clien
 index.html        app shell + styles
 app.js            app logic
 invoice-pdf.js    invoice PDF template (jsPDF)
+ledger.js         client ledger, ageing and settlement maths (shared by the app and the mail job)
+statement-pdf.js  statement of account, payment receipt and credit note PDFs
 config.js         your Supabase URL + anon key
 automation/recurring.js   monthly create-and-email job (run by GitHub Actions)
 .github/workflows/recurring.yml   schedule for that job
@@ -120,6 +168,18 @@ supabase/schema.sql   tables, numbering trigger, row-level security, receipts bu
 ### Upgrading from the first version
 
 Run the new `supabase/schema.sql` again. It adds the number series, exchange rates, payment history and currency columns in place. Existing invoices keep their numbers; existing paid-invoice amounts are migrated as INR payments, and short amounts are reopened as outstanding balances.
+
+### Upgrading to v3 (receipts, settlement, ledger, SOA)
+
+**Run `supabase/schema.sql` in the SQL Editor before you push the new app.** The new app needs the new tables, and until they exist it shows a message asking for the upgrade.
+
+The script:
+- adds receipts, credit notes, adjustments and allocations (settlement), payment terms and due dates, and two more number series
+- turns every payment you recorded against an invoice into a receipt (`RCT/…`) applied to that invoice, with the same date, amount and reference, so paid and part-paid statuses don't change
+- fills in due dates for existing invoices (invoice date + 30 days; change a client's terms and new invoices follow)
+- lets the mail queue carry statements as well as invoices
+
+It is safe to run again; nothing is converted twice. Then push. The deploy workflow now also publishes `ledger.js` and `statement-pdf.js`, and the mail job picks up statement requests on its next run.
 
 ### 2. Load your existing data (optional)
 
@@ -173,13 +233,15 @@ Notes:
 
 ## Monthly routine
 
-**For clients on automatic invoicing**, nothing is needed on the 1st. Check the ✉ mark in the invoice list, and when the money arrives, click **Mark paid** and enter their voucher number.
+**For clients on automatic invoicing**, nothing is needed on the 1st. Check the ✉ mark in the invoice list. When the money arrives, go to **Payments → Record receipt**, enter the amount and UTR, and apply it to the invoice(s).
 
 **For other clients:**
 1. Open the dashboard. The yellow card shows the regular invoice that is due.
 2. Click **Create now**, check the details, and click **Save**.
 3. Click **PDF** and email it.
-4. When the money arrives, click **Mark paid** and enter the date and their voucher number.
+4. When the money arrives, click **Payments** on the invoice, then **Record receipt**. The invoice's balance is filled in for you.
+
+**Month end:** open **Ledger & SOA** and check the receivables summary. For any client with an overdue balance, open their ledger and use **Email SOA…**. Use **To settle** on the Payments tab to apply any advances that are sitting on account.
 
 ## Notes
 
