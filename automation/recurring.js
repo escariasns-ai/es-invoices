@@ -26,7 +26,9 @@
  *   SEND_HOUR=9     → scheduled runs don't create monthly invoices before this local hour
  *
  * Every run also sends any invoices you queued from the app with "Email invoice"
- * (the email_requests table) — the job runs every 10 minutes for that.
+ * (the email_requests table) — the job runs every 10 minutes for that. The same queue
+ * carries statements of account ("Email SOA"): the job builds the statement for the
+ * client and period from the live ledger and emails it as a PDF.
  */
 "use strict";
 const fs = require("fs");
@@ -35,6 +37,8 @@ const { createClient } = require("@supabase/supabase-js");
 const { jsPDF } = require("jspdf");
 const nodemailer = require("nodemailer");
 const InvoicePDF = require("../invoice-pdf.js");
+const Ledger = require("../ledger.js");
+const StatementPDF = require("../statement-pdf.js");
 
 const env = k => (process.env[k] || "").trim();
 const bool = k => /^(1|true|yes)$/i.test(env(k));
@@ -255,6 +259,35 @@ async function runOne(invoiceNo) {
   return { created: 0, sent: 1, skipped: 0, errors: [] };
 }
 
+// ---------- statements of account ----------
+async function ledgerDataFor(client) {
+  const q = t => sb.from(t).select("*").eq("user_id", client.user_id).eq("client_id", client.id);
+  const res = await Promise.all([q("invoices"), q("receipts"), q("credit_notes"), q("adjustments"), q("allocations")]);
+  for (const r of res) if (r.error) throw r.error;
+  const [inv, rc, cn, adj, al] = res.map(r => r.data || []);
+  return { clients: [client], invoices: inv, receipts: rc, creditNotes: cn, adjustments: adj, allocations: al };
+}
+
+async function sendStatement(r) {
+  const { data: client, error } = await sb.from("clients").select("*").eq("id", r.client_id).single();
+  if (error) throw error;
+  const profile = await profileFor(client.user_id);
+  const data = await ledgerDataFor(client);
+  const to = String(r.period_to).slice(0, 10);
+  const ledger = Ledger.clientLedger(data, client.id, { from: r.period_from ? String(r.period_from).slice(0, 10) : "2000-01-01", to });
+  const doc = StatementPDF.buildStatementPdf(jsPDF, { profile, client, ledger, issued: todayInTZ() });
+  const pdf = Buffer.from(doc.output("arraybuffer"));
+  const copy = list(env("MAIL_COPY_TO")), sendTo = list(r.send_to), cc = list(r.send_cc);
+  if (!sendTo.length) throw new Error("no 'To' address");
+  const info = await getMailer().sendMail({
+    from: env("MAIL_FROM"), to: sendTo, cc: cc.length ? cc : undefined, bcc: copy.length ? copy : undefined,
+    replyTo: env("MAIL_FROM"), subject: r.subject, text: r.body,
+    attachments: [{ filename: `Statement-${safeFile(client.name)}-${to}.pdf`, content: pdf, contentType: "application/pdf" }]
+  });
+  await sb.from("invoice_emails").insert({ user_id: client.user_id, invoice_id: null, doc_type: "soa", client_id: client.id,
+    sent_to: sendTo.join(", "), sent_cc: cc.join(", "), test_run: false, message_id: info.messageId, status: "sent" });
+}
+
 // A run cancelled or timed out after claiming a request leaves it stuck on "sending": the app
 // reads that as pending, so the invoice can't be emailed again. Free those claims — but only
 // when nothing actually went out for that invoice after the claim, so a run that died just
@@ -262,14 +295,15 @@ async function runOne(invoiceNo) {
 const STALE_MIN = Number(env("CLAIM_STALE_MIN") || 15);
 async function releaseStaleClaims() {
   const { data: held, error } = await sb.from("email_requests")
-    .select("id,invoice_id,claimed_at,requested_at").eq("status", "sending");
+    .select("id,invoice_id,client_id,doc_type,claimed_at,requested_at").eq("status", "sending");
   if (error) throw error;
   const cutoff = Date.now() - STALE_MIN * 60 * 1000;
   const stale = (held || []).filter(r => Date.parse(r.claimed_at || r.requested_at) < cutoff);
   for (const r of stale) {
     const since = r.claimed_at || r.requested_at;
-    const { data: went, error: se } = await sb.from("invoice_emails").select("id")
-      .eq("invoice_id", r.invoice_id).eq("status", "sent").eq("test_run", false).gte("sent_at", since).limit(1);
+    let log = sb.from("invoice_emails").select("id").eq("status", "sent").eq("test_run", false).gte("sent_at", since).limit(1);
+    log = r.doc_type === "soa" ? log.eq("doc_type", "soa").eq("client_id", r.client_id) : log.eq("invoice_id", r.invoice_id);
+    const { data: went, error: se } = await log;
     if (se) throw se;
     if (went && went.length) {
       await sb.from("email_requests").update({ status: "sent", processed_at: new Date().toISOString(), error: null })
@@ -301,6 +335,20 @@ async function processQueue() {
     if (ce) { out.errors.push(`${tag}: ${ce.message}`); continue; }
     if (!claimed || !claimed.length) { console.log(`${tag}: already taken by another run`); continue; }
     let inv = null;
+    if (r.doc_type === "soa") {
+      try {
+        await sendStatement(r);
+        await sb.from("email_requests").update({ status: "sent", processed_at: new Date().toISOString(), error: null }).eq("id", r.id);
+        out.sent++;
+        console.log(`${tag}: emailed a statement of account`);
+      } catch (err) {
+        const msg = String(err.message || err);
+        await sb.from("email_requests").update({ status: "failed", processed_at: new Date().toISOString(), error: msg }).eq("id", r.id);
+        console.error(`${tag}: FAILED — ${msg}`);
+        out.errors.push(`${tag}: ${msg}`);
+      }
+      continue;
+    }
     try {
       const { data: i, error: e1 } = await sb.from("invoices").select("*").eq("id", r.invoice_id).single();
       if (e1) throw e1;
