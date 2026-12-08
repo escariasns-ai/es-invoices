@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ES Invoices &amp; Expenses</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231F5B4F'/><text x='16' y='21' font-family='Arial' font-weight='700' font-size='13' fill='white' text-anchor='middle'>ES</text></svg>">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1F5B4F">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ES Invoices">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
@@ -119,6 +126,64 @@ dialog form{display:flex;flex-direction:column;max-height:92vh}
 .muted{color:var(--muted)} code{background:var(--field);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:12.5px}
 #seriesBody input,#seriesBody select{padding:5px 7px} .small{font-size:13px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:4px}
+nav .ic{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav .sh{display:none}
+#offline{position:fixed;left:0;right:0;top:0;z-index:60;background:var(--warn);color:#fff;text-align:center;font-size:13px;padding:calc(4px + env(safe-area-inset-top,0px)) 10px 4px}
+
+/* ---------- phones ---------- */
+@media (max-width:760px){
+  body{font-size:15.5px}
+  input,select,textarea{font-size:16px}            /* stops iOS zooming into fields */
+  .topbar .in{padding:8px 14px;gap:10px}
+  .topbar .who #whoEmail{display:none}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);
+      flex-wrap:nowrap;overflow-x:auto;gap:2px;padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px));scrollbar-width:none;box-shadow:0 -2px 10px rgba(0,0,0,.06)}
+  nav::-webkit-scrollbar{display:none}
+  nav button{flex:1 0 52px;display:flex;flex-direction:column;align-items:center;gap:1px;color:var(--muted);font-size:10.5px;font-weight:600;padding:5px 2px;border-radius:8px}
+  nav button[aria-current="page"]{background:var(--tint);color:var(--green-ink)}
+  nav .ic,nav .sh{display:block} nav .lb{display:none}
+  main{padding:14px 12px calc(92px + env(safe-area-inset-bottom,0px))}
+  h1{font-size:21px}
+  .bar{gap:8px}
+  .bar .grow{flex-basis:100%}
+  .bar select,.bar input{flex:1 1 140px;min-width:0}
+  .bar > button{flex:1 1 auto}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .kpi{padding:12px} .kpi .v{font-size:17px}
+  .card{padding:12px}
+  .tabs{width:100%;overflow-x:auto} .tabs button{flex:1 0 auto}
+  /* tables with headings become cards: one card per row, each value labelled */
+  .tablewrap:has(> table.list > thead){background:transparent;border:0;overflow:visible}
+  table.list:has(> thead) > thead{display:none}
+  table.list:has(> thead),table.list:has(> thead) > tbody,table.list:has(> thead) > tfoot,
+  table.list:has(> thead) > tbody > tr,table.list:has(> thead) > tfoot > tr{display:block;width:100%}
+  table.list:has(> thead) > tbody > tr,table.list:has(> thead) > tfoot > tr{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:6px 0}
+  table.list:has(> thead) > tbody > tr > td,table.list:has(> thead) > tfoot > tr > td{display:block;border:0;position:relative;padding:3px 12px 3px 42%;text-align:right;min-height:24px}
+  table.list:has(> thead) td[data-label]:not([data-label=""])::before{content:attr(data-label);position:absolute;left:12px;top:3px;max-width:38%;color:var(--muted);font-size:12.5px;text-align:left}
+  table.list:has(> thead) td[data-label=""],table.list:has(> thead) td.empty{padding-left:12px;text-align:left}
+  table.list:has(> thead) > tbody > tr > td:first-child{padding-left:12px;text-align:left;font-size:15px}
+  table.list:has(> thead) > tbody > tr > td:first-child::before{display:none}
+  table.list:has(> thead) td.acts{padding:8px 12px 4px;text-align:right;white-space:normal}
+  table.list:has(> thead) td.acts::before{display:none}
+  table.list:has(> thead) td.acts button{margin:3px 0 0 4px;padding:6px 12px}
+  table.list:has(> thead) tfoot td{border-top:0}
+  table.list:has(> thead) > tbody > tr > td:empty{display:none}
+  .apply input{width:140px}
+  /* dialogs fill the screen */
+  dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}
+  dialog form{height:100dvh;max-height:100dvh}
+  .dhead{padding-top:calc(12px + env(safe-area-inset-top,0px))}
+  .dbody{flex:1;padding:4px 14px 16px}
+  .dfoot{padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))}
+  .dfoot > span[style*="flex:1"]{display:none}
+  .dfoot > button{flex:1 1 40%}
+  .grid3,.grid2{grid-template-columns:1fr}
+  .item .row{grid-template-columns:1fr 1fr}
+  .ageing{grid-template-columns:repeat(3,1fr)}
+  #toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+  .login{margin:8vh 14px}
+  #tab-led .bar label[for^="led"]{display:none}
+}
 .pill.overdue{background:var(--bad-bg);color:var(--bad)} .pill.void{background:var(--bad-bg);color:var(--bad)} .pill.posted{background:var(--tint);color:var(--green-ink)}
 .tabs{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .tabs button{background:transparent;color:var(--ink);border:0;border-radius:0;font-weight:500;padding:6px 14px}
@@ -156,13 +221,13 @@ table.list tfoot td{font-weight:700;border-top:2px solid var(--line)}
   <header class="topbar"><div class="in">
     <div class="brand"><i>ES</i> Invoices &amp; Expenses</div>
     <nav id="nav">
-      <button data-tab="dash" aria-current="page">Dashboard</button>
-      <button data-tab="inv">Invoices</button>
-      <button data-tab="pay">Payments</button>
-      <button data-tab="led">Ledger &amp; SOA</button>
-      <button data-tab="exp">Expenses</button>
-      <button data-tab="cli">Clients</button>
-      <button data-tab="set">Settings</button>
+      <button data-tab="dash" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span class="lb">Dashboard</span><span class="sh">Home</span></button>
+      <button data-tab="inv"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM14 2v6h6M8 13h8M8 17h6"/></svg><span class="lb">Invoices</span><span class="sh">Invoices</span></button>
+      <button data-tab="pay"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg><span class="lb">Payments</span><span class="sh">Payments</span></button>
+      <button data-tab="led"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11a5 5 0 0 1 5 5v11H9a5 5 0 0 1-5-5zM8 9h8M8 13h8"/></svg><span class="lb">Ledger &amp; SOA</span><span class="sh">Ledger</span></button>
+      <button data-tab="exp"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2zM9 7h6M9 11h6M9 15h4"/></svg><span class="lb">Expenses</span><span class="sh">Expenses</span></button>
+      <button data-tab="cli"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M18 15c2.5.6 4 2.6 4 6"/></svg><span class="lb">Clients</span><span class="sh">Clients</span></button>
+      <button data-tab="set"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span class="lb">Settings</span><span class="sh">Settings</span></button>
     </nav>
     <div class="who"><span id="whoEmail"></span><button id="btnLogout" type="button">Sign out</button></div>
   </div></header>
@@ -225,8 +290,8 @@ table.list tfoot td{font-weight:700;border-top:2px solid var(--line)}
       <div class="bar">
         <div class="grow"><h1 id="ledTitle">Receivables</h1></div>
         <select id="ledClient" aria-label="Client"><option value="">All clients — summary</option></select>
-        <label class="small muted" for="ledFrom" style="margin:0">From</label><input type="date" id="ledFrom">
-        <label class="small muted" for="ledTo" style="margin:0">To</label><input type="date" id="ledTo">
+        <label class="small muted" for="ledFrom" style="margin:0">From</label><input type="date" id="ledFrom" aria-label="From" title="From">
+        <label class="small muted" for="ledTo" style="margin:0">To</label><input type="date" id="ledTo" aria-label="To" title="To">
         <select id="ledPreset" aria-label="Period"><option value="">Period…</option><option value="fy">This financial year</option><option value="lfy">Last financial year</option><option value="m">This month</option><option value="lm">Last month</option><option value="all">All time</option></select>
       </div>
       <div id="ledAll">
@@ -587,6 +652,7 @@ table.list tfoot td{font-weight:700;border-top:2px solid var(--line)}
 </form></dialog>
 
 <div id="toast" hidden role="status"></div>
+<div id="offline" hidden role="status">You're offline. The app opens, but loading or saving data needs a connection.</div>
 <script src="app.js"></script>
 </body>
 </html>

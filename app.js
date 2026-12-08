@@ -115,6 +115,40 @@
   }
   document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
 
+  /* ---------------- installable app (PWA) and phones ---------------- */
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost"))
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(e => console.warn("Service worker:", e)));
+  const syncOnline = () => { $("offline").hidden = navigator.onLine; };
+  window.addEventListener("online", () => { syncOnline(); if (S.user) loadAll(); });
+  window.addEventListener("offline", syncOnline);
+  syncOnline();
+  // on a phone, tables turn into cards; each cell is labelled with its column heading
+  function labelCells(table) {
+    const heads = [...table.querySelectorAll(":scope > thead th")].map(th => th.textContent.trim());
+    if (!heads.length) return;
+    table.querySelectorAll(":scope > tbody > tr, :scope > tfoot > tr").forEach(tr => {
+      let i = 0;
+      [...tr.children].forEach(td => { td.setAttribute("data-label", td.colSpan > 1 ? "" : heads[i] || ""); i += td.colSpan || 1; });
+    });
+  }
+  let labelQueued = false;
+  new MutationObserver(() => {
+    if (labelQueued) return; labelQueued = true;
+    requestAnimationFrame(() => { labelQueued = false; document.querySelectorAll("table.list").forEach(labelCells); });
+  }).observe(document.body, { childList: true, subtree: true });
+  // PDFs: on a phone, open the share sheet (WhatsApp, Gmail, Files…); elsewhere, download
+  const canShareFiles = () => !!(navigator.canShare && matchMedia("(pointer: coarse)").matches &&
+    navigator.canShare({ files: [new File([""], "x.pdf", { type: "application/pdf" })] }));
+  function savePdf(doc, name, text) {
+    if (canShareFiles()) {
+      const file = new File([doc.output("blob")], name, { type: "application/pdf" });
+      navigator.share({ files: [file], title: name.replace(/\.pdf$/, ""), text: text || undefined })
+        .catch(e => { if (e.name !== "AbortError") doc.save(name); });
+      return;
+    }
+    doc.save(name);
+  }
+
   /* ---------------- auth ---------------- */
   $("loginForm").addEventListener("submit", async e => {
     e.preventDefault(); $("lgMsg").textContent = "";
@@ -132,6 +166,8 @@
     $("loginView").hidden = true; $("appView").hidden = false; $("whoEmail").textContent = S.user.email;
     S.fy = fyOf(todayISO());
     await loadAll();
+    const t = location.hash.slice(1), b = t && document.querySelector(`#nav [data-tab="${CSS.escape(t)}"]`);
+    if (b) b.click();
   }
   async function loadAll() {
     try {
@@ -324,7 +360,7 @@
   }
   function downloadPdf(inv) {
     if (!S.profile || !S.profile.name) toast("Add your details in Settings first — the invoice header is empty.", true);
-    window.InvoicePDF.buildInvoicePdf(window.jspdf.jsPDF, pdfData(inv)).save(`${String(inv.invoice_no).replace(/[^\w.-]+/g, "-")}.pdf`);
+    savePdf(window.InvoicePDF.buildInvoicePdf(window.jspdf.jsPDF, pdfData(inv)), `${String(inv.invoice_no).replace(/[^\w.-]+/g, "-")}.pdf`);
   }
 
   /* ---------------- email (manual) ---------------- */
@@ -394,6 +430,15 @@
     } catch (err) { fail(err, "Couldn't queue email"); } finally { $("mailSend").disabled = false; }
   });
   $("mailSelf").addEventListener("click", () => {
+    if (canShareFiles()) {
+      const m = S.mailSoa, inv = S.mailInv;
+      const doc = m ? soaPdf(m.clientId, m.from, m.to) : inv ? window.InvoicePDF.buildInvoicePdf(window.jspdf.jsPDF, pdfData(inv)) : null;
+      if (!doc) return;
+      const name = m ? soaFile(m.clientId, m.to) : String(inv.invoice_no).replace(/[^\w.-]+/g, "-") + ".pdf";
+      savePdf(doc, name, $("mSubj").value + "\n\n" + $("mBody").value);
+      toast(`Pick your mail app, then send to ${$("mTo").value || "the client"}.`);
+      return;
+    }
     let file;
     if (S.mailSoa) { const m = S.mailSoa; file = soaFile(m.clientId, m.to); soaPdf(m.clientId, m.from, m.to).save(file); }
     else { const inv = S.mailInv; if (!inv) return; downloadPdf(inv); file = String(inv.invoice_no).replace(/[^\w.-]+/g, "-") + ".pdf"; }
@@ -819,7 +864,7 @@
     return window.StatementPDF.buildReceiptPdf(window.jspdf.jsPDF, { profile: S.profile || {}, client: clientOf(r.client_id), receipt: r,
       applied: ap.map(a => ({ ref: allocTarget(a), date: a.alloc_date, amount: a.amount_inr })), unapplied: r2(r.amount_inr - sumAmt(ap)) });
   }
-  $("rcPdf").addEventListener("click", () => { const r = S.editRcpt; if (r) receiptPdf(r).save(`Receipt-${safeName(r.doc_no)}.pdf`); });
+  $("rcPdf").addEventListener("click", () => { const r = S.editRcpt; if (r) savePdf(receiptPdf(r), `Receipt-${safeName(r.doc_no)}.pdf`); });
   const safeName = no => String(no).replace(/[^\w.-]+/g, "-");
 
   /* ----- credit notes ----- */
@@ -910,7 +955,7 @@
   function creditNotePdf(n) {
     return window.StatementPDF.buildCreditNotePdf(window.jspdf.jsPDF, { profile: S.profile || {}, client: clientOf(n.client_id), note: n, invoiceNo: n.invoice_id ? invNoOf(n.invoice_id) : null });
   }
-  $("cnPdf").addEventListener("click", () => { const n = S.editCn; if (n) creditNotePdf(n).save(`CreditNote-${safeName(n.doc_no)}.pdf`); });
+  $("cnPdf").addEventListener("click", () => { const n = S.editCn; if (n) savePdf(creditNotePdf(n), `CreditNote-${safeName(n.doc_no)}.pdf`); });
 
   /* ----- adjustments ----- */
   const ADJ_HINTS = {
@@ -1110,9 +1155,9 @@
         : `<tr><td colspan="5" class="empty">Everything is settled.</td></tr>`;
     }
     const on = (sel, fn) => $("payBody").querySelectorAll(sel).forEach(b => b.onclick = () => fn(b.dataset[Object.keys(b.dataset)[0]]));
-    on("[data-rpdf]", id => { const r = S.receipts.find(x => x.id === id); receiptPdf(r).save(`Receipt-${safeName(r.doc_no)}.pdf`); });
+    on("[data-rpdf]", id => { const r = S.receipts.find(x => x.id === id); savePdf(receiptPdf(r), `Receipt-${safeName(r.doc_no)}.pdf`); });
     on("[data-redit]", id => openReceipt(S.receipts.find(x => x.id === id)));
-    on("[data-npdf]", id => { const n = S.creditNotes.find(x => x.id === id); creditNotePdf(n).save(`CreditNote-${safeName(n.doc_no)}.pdf`); });
+    on("[data-npdf]", id => { const n = S.creditNotes.find(x => x.id === id); savePdf(creditNotePdf(n), `CreditNote-${safeName(n.doc_no)}.pdf`); });
     on("[data-nedit]", id => openCreditNote(S.creditNotes.find(x => x.id === id)));
     on("[data-aedit]", id => openAdjustment(S.adjustments.find(x => x.id === id)));
     on("[data-settle]", id => openSettle(id));
@@ -1170,7 +1215,7 @@
         : `<tr><td colspan="10" class="empty">No clients yet.</td></tr>`;
       $("recFoot").innerHTML = rows.length ? `<tr><td>Total</td><td class="num">${sg(tot("closing"))}</td><td class="num">${money(tot("unapplied"))}</td>${["notDue", "d30", "d60", "d90", "d90p"].map(k => `<td class="num">${money(tot(k))}</td>`).join("")}<td colspan="2"></td></tr>` : "";
       $("recBody").querySelectorAll("tr[data-cl]").forEach(tr => tr.onclick = e => { if (e.target.closest("button")) return; S.ledClient = tr.dataset.cl; renderLedger(); });
-      $("recBody").querySelectorAll("[data-soa]").forEach(b => b.onclick = () => soaPdf(b.dataset.soa, "2000-01-01", to).save(soaFile(b.dataset.soa, to)));
+      $("recBody").querySelectorAll("[data-soa]").forEach(b => b.onclick = () => savePdf(soaPdf(b.dataset.soa, "2000-01-01", to), soaFile(b.dataset.soa, to)));
       return;
     }
     const L = window.Ledger.clientLedger(data, S.ledClient, { from, to }), c = L.client;
@@ -1208,7 +1253,7 @@
     const L = window.Ledger.clientLedger(ledgerData(), clientId, { from, to });
     return window.StatementPDF.buildStatementPdf(window.jspdf.jsPDF, { profile: S.profile || {}, client: clientOf(clientId), ledger: L, issued: todayISO() });
   }
-  $("ledPdf").addEventListener("click", () => { const { from, to } = ledPeriod(); soaPdf(S.ledClient, from, to).save(soaFile(S.ledClient, to)); });
+  $("ledPdf").addEventListener("click", () => { const { from, to } = ledPeriod(); savePdf(soaPdf(S.ledClient, from, to), soaFile(S.ledClient, to)); });
   $("ledSettle").addEventListener("click", () => openSettle(S.ledClient));
   $("ledAdj").addEventListener("click", () => openAdjustment(null, { clientId: S.ledClient, kind: "opening" }));
   $("ledMail").addEventListener("click", () => { const { from, to } = ledPeriod(); openMailSoa(S.ledClient, from, to); });
